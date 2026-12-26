@@ -54,7 +54,7 @@ def asset_url(name, data):
     return f"/assets/{name}?v={hashlib.sha256(data).hexdigest()[:10]}"
 
 
-def game_data(lang, copy):
+def game_data(lang, copy, artwork):
     return jsonld.script(jsonld.graph(
         seo.ORG,
         jsonld.softwareapplication(
@@ -63,7 +63,7 @@ def game_data(lang, copy):
             category="GameApplication",
             os=["iOS", "Android"],
             description=copy["description"],
-            image=BASE + "/assets/design/og.svg",
+            image=BASE + artwork["og"],
             publisher=seo.org_ref(),
             mobile=True,
             extra={"inLanguage": lang, "genre": ["Casual", "Action"]},
@@ -75,7 +75,38 @@ def facts(copy):
     return "".join(f"<li>{esc(item)}</li>" for item in copy["facts"])
 
 
-def render_home(lang, copy):
+# 첫 화면 갤러리 — 실제 게임 화면(assets/images/shot-*.png). shotAlts·shotCaptions 와 같은 순서.
+GALLERY = ("shot-battle.png", "shot-king.png", "shot-away.png")
+
+
+def render_gallery(lang, copy, artwork):
+    shots = []
+    for name, alt, caption in zip(GALLERY, copy["shotAlts"], copy["shotCaptions"]):
+        url = asset_url(f"images/{name}", artwork["images"][name])
+        shots.append(f"""<figure class="shot">
+      <img src="{esc(url)}" alt="{esc(alt)}" width="540" height="1200" loading="lazy" decoding="async">
+      <figcaption>{esc(caption)}</figcaption>
+    </figure>""")
+    shots = "\n    ".join(shots)
+    features = "".join(
+        f"""<li><h3>{esc(title)}</h3><p>{esc(text)}</p></li>"""
+        for title, text in zip(copy["featureTitles"], copy["featureTexts"])
+    )
+    return f"""<section class="gallery wrap">
+  <h2>{esc(copy["galleryTitle"])}</h2>
+  <p class="intro">{esc(copy["galleryIntro"])}</p>
+  <div class="shots">
+    {shots}
+  </div>
+</section>
+<section class="features wrap">
+  <h2>{esc(copy["featureTitle"])}</h2>
+  <p class="intro">{esc(copy["featureIntro"])}</p>
+  <ul class="feature-list">{features}</ul>
+</section>"""
+
+
+def render_home(lang, copy, artwork):
     rules = "".join(f"<li>{esc(rule)}</li>" for rule in copy["rules"])
     return f"""<section class="hero wrap">
   <div class="hero-copy">
@@ -92,8 +123,10 @@ def render_home(lang, copy):
   </div>
   <ul class="facts">{facts(copy)}</ul>
 </section>
+{render_gallery(lang, copy, artwork)}
 <section class="how wrap">
   <div><h2>{esc(copy["how"])}</h2><ol>{rules}</ol></div>
+  <p class="read-story"><a href="{route(lang, 'journal/')}">{esc(copy["readStory"])}</a></p>
 </section>"""
 
 
@@ -146,11 +179,11 @@ def render_page(lang, section, stylesheets, scripts, artwork):
         f'<link rel="canonical" href="{url}">\n'
         + seo.alternate_links(alternate_urls(section), x_default=BASE + route("en", section))
     )
-    metadata = game_data(lang, copy) if is_home else ""
+    metadata = game_data(lang, copy, artwork) if is_home else ""
     stylesheet_tags = "\n".join(f'<link rel="stylesheet" href="{esc(path)}">' for path in stylesheets)
     lang_entry = " data-language-entry" if lang == "en" and not missing else ""
     select = langswitch.select_html(lang, lambda code: route(code, "" if missing else section))
-    content = render_home(lang, copy) if is_home else render_detail(lang, section, copy)
+    content = render_home(lang, copy, artwork) if is_home else render_detail(lang, section, copy)
     return f"""<!doctype html>
 <html lang="{lang}" dir="{langswitch.dir_for(lang)}"{lang_entry}>
 <head>
@@ -158,12 +191,16 @@ def render_page(lang, section, stylesheets, scripts, artwork):
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(title)}</title>
 <meta name="description" content="{description}">
+<link rel="icon" type="image/png" href="{esc(artwork['favicon'])}">
+<link rel="apple-touch-icon" href="{esc(artwork['favicon'])}">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="{esc(brand)}">
 <meta property="og:title" content="{esc(title)}">
 <meta property="og:description" content="{description}">
 <meta property="og:url" content="{url}">
 <meta property="og:image" content="{esc(BASE + artwork['og'])}">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
 {indexing}
 {stylesheet_tags}
@@ -232,8 +269,14 @@ def llms_txt(pages):
 def expected_files(pages):
     css = (ROOT / "assets/bundlepop.css").read_bytes()
     script = (ROOT / "assets/language.js").read_bytes()
-    og = (ROOT / "assets/design/og.svg").read_bytes()
-    artwork = {"og": asset_url("design/og.svg", og)}
+    og = (ROOT / "assets/design/og.png").read_bytes()
+    favicon = (ROOT / "assets/favicon.png").read_bytes()
+    gallery = {name: (ROOT / "assets/images" / name).read_bytes() for name in GALLERY}
+    artwork = {
+        "og": asset_url("design/og.png", og),
+        "favicon": asset_url("favicon.png", favicon),
+        "images": gallery,
+    }
     css_urls = (
         f"/assets/ipe-kit.css?v={ui.css_version()}",
         asset_url("bundlepop.css", css),
@@ -246,11 +289,14 @@ def expected_files(pages):
         "assets/language.js": script,
         "assets/ipe-kit.css": ui.CSS.read_bytes(),
         "assets/ipe-lang.js": langswitch.JS.read_bytes(),
-        "assets/design/og.svg": og,
+        "assets/design/og.png": og,
+        "assets/favicon.png": favicon,
         "robots.txt": robots_txt(),
         "sitemap.xml": sitemap_xml(pages),
         "404.html": render_page("en", "404.html", css_urls, scripts, artwork),
     }
+    for name, data in gallery.items():
+        files[f"assets/images/{name}"] = data
     files.update(llms_txt(pages))
     for lang in languages.SUPPORTED:
         for section in SECTIONS:

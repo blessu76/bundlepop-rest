@@ -5,6 +5,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import unicodedata
 import unittest
 from html.parser import HTMLParser
 from pathlib import Path
@@ -21,7 +22,10 @@ from ipe_web_kit import geo, languages, sitemap  # noqa: E402
 # 콘텐츠에 적힌 날짜에서 나온다 — 어느 날 돌려도 같은 결과.
 TODAY = site.SITE["lastmod"]
 FILES = site.expected_files({"today": TODAY})
-TEXT = {p: b.decode("utf-8") for p, b in FILES.items()}
+# 글자로 된 산출물만 utf-8 로 읽는다(그림 등 이진 산출물은 뺀다).
+TEXT_EXT = (".html", ".txt", ".xml", ".css", ".js", ".svg")
+BINARY_EXT = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".woff", ".woff2")
+TEXT = {p: b.decode("utf-8") for p, b in FILES.items() if not p.endswith(BINARY_EXT)}
 
 # 사이트가 실제로 나가는 외부 호스트 — 이 목록 밖으로 나가면 실패.
 EXTERNAL_HOSTS = {"ipe.rest", "bundlepop.ipe.rest"}
@@ -29,6 +33,35 @@ EXTERNAL_HOSTS = {"ipe.rest", "bundlepop.ipe.rest"}
 UNTRANSLATED_OK = {"name", "subname", "appTitle"}
 # 언어에 따라 철자가 정당하게 같은 낱말 — 미번역이 아니다.
 SHARED_WORDS = {("fr", "journal"), ("de", "journal")}
+
+# 문자 종류(script) 이름 — 유니코드 이름표에서 뽑는다.
+_HANGUL, _CJK, _KANA, _LATIN = "HANGUL", "CJK", "KANA", "LATIN"
+# 이 언어에 나와도 되는 문자 종류. 브랜드 이름 라틴 글자는 _script_of 뒤에서 모두 허용한다.
+_ALLOWED_SCRIPTS = {
+    "ko": {_HANGUL},
+    "ja": {_HANGUL, _CJK, _KANA},
+    "zh-Hant": {_CJK},
+    "th": {"THAI"},
+    "en": {_LATIN}, "es": {_LATIN}, "pt-BR": {_LATIN}, "fr": {_LATIN},
+    "de": {_LATIN}, "id": {_LATIN}, "vi": {_LATIN}, "tr": {_LATIN},
+}
+_LATIN_OK = {_LATIN}
+
+
+def _script_of(ch):
+    name = unicodedata.name(ch, "")
+    if "HANGUL" in name:
+        return _HANGUL
+    if "CJK" in name:
+        return _CJK
+    if "HIRAGANA" in name or "KATAKANA" in name:
+        return _KANA
+    if "LATIN" in name:
+        return _LATIN
+    if "THAI" in name:
+        return "THAI"
+    return name.split()[0] if name else "?"
+
 
 
 class Page(HTMLParser):
@@ -217,11 +250,22 @@ BANNED_PHRASES = (
     "dreht sich um und ruft",                        # de 등 돌리기=돌아보기
     "arkasını döner ve", "arkasını döner ve Korece",  # tr 등 돌리기=돌아보기
 )
-# 0.42초 앞에 '약'에 해당하는 말이 있어야 하는 낱말 — 언어별로 하나.
-APPROX = (
-    "about", "약", "約", "约", "unos", "cerca de", "environ", "etwa",
-    "sekitar", "ราว", "khoảng", "yaklaşık",
-)
+
+
+# 자리 비움 보상의 사실 — 「5분부터, 최대 8시간」. 이 게임의 문구가 지켜야 하는 숫자.
+# steps[3] · featureTexts[2] 문장이 두 숫자를 함께 지닌다(모든 언어에서 같은 자리).
+AWAY_KEYS = (("steps", 3), ("featureTexts", 2))
+# 숫자를 낱말로 쓰는 언어권의 '5'·'8'(각 2가지 표기: 한자어·아라비아 숫자 등).
+AWAY_MINUTE_WORDS = {
+    "en": ("five", "5"), "ko": ("다섯", "5"), "ja": ("五", "5"), "zh-Hant": ("五", "5"),
+    "es": ("cinco", "5"), "pt-BR": ("cinco", "5"), "fr": ("cinq", "5"), "de": ("fünf", "5"),
+    "id": ("lima", "5"), "th": ("ห้า", "5"), "vi": ("năm", "5"), "tr": ("beş", "5"),
+}
+AWAY_HOUR_WORDS = {
+    "en": ("eight", "8"), "ko": ("여덟", "8"), "ja": ("八", "8"), "zh-Hant": ("八", "8"),
+    "es": ("ocho", "8"), "pt-BR": ("oito", "8"), "fr": ("huit", "8"), "de": ("acht", "8"),
+    "id": ("delapan", "8"), "th": ("แปด", "8"), "vi": ("tám", "8"), "tr": ("sekiz", "8"),
+}
 
 
 class CopyRegressionTests(unittest.TestCase):
@@ -240,24 +284,23 @@ class CopyRegressionTests(unittest.TestCase):
             with self.subTest(phrase=bad):
                 self.assertNotIn(bad, joined)
 
-    def _wobble_sentences(self, lang):
+    def _away_texts(self, lang):
         copy = site.COPY[lang]
-        for key in ("description", "steps"):
-            value = copy[key]
-            values = value if isinstance(value, list) else [value]
-            for text in values:
-                if "0.42" in text or "0,42" in text:
-                    yield key, text
+        for key, index in AWAY_KEYS:
+            yield key, copy[key][index]
 
-    def test_wobble_seconds_are_approximate_in_every_language(self):
+    def test_away_reward_states_both_numbers_in_every_language(self):
+        # 이 게임의 자리 비움 보상은 「5분부터, 최대 8시간」이다. 그 사실이 적힌 문장마다 두 숫자가 다 있어야 한다.
         for lang in languages.SUPPORTED:
-            for key, text in self._wobble_sentences(lang):
+            for key, text in self._away_texts(lang):
+                lowered = text.lower()
+                minutes = AWAY_MINUTE_WORDS[lang]
+                hours = AWAY_HOUR_WORDS[lang]
                 with self.subTest(lang=lang, key=key):
-                    head, _, _ = text.partition("0.42" if "0.42" in text else "0,42")
-                    self.assertTrue(
-                        any(word in head[-24:] for word in APPROX),
-                        f"{lang}.{key}: 0.42 앞에 '약' 표현이 없습니다 — {text[-40:]}",
-                    )
+                    self.assertTrue(any(w.lower() in lowered for w in minutes),
+                                    f"{lang}.{key}: 5분이 없습니다 — {text[-56:]}")
+                    self.assertTrue(any(w.lower() in lowered for w in hours),
+                                    f"{lang}.{key}: 8시간이 없습니다 — {text[-56:]}")
 
     def test_thai_avoids_nanny_word(self):
         # 옛 게임(bloomcall)의 술래 문구 검사에서 이어온다 — Bundlepop 에는 술래가 없어
@@ -267,6 +310,42 @@ class CopyRegressionTests(unittest.TestCase):
             for v in site.COPY["th"].values()
         )
         self.assertNotIn("พี่เลี้ยง", joined)
+
+    def test_every_language_uses_only_its_own_script(self):
+        # 한 언어의 낱말에 다른 문자권 글자(라틴 언어 속 한글·한자·가나, 한국어 속 깨진 조합 등)가
+        # 섞이면 실패한다. 브랜드 이름 등 라틴 글자(ASCII)는 모든 언어에서 허용한다.
+        for lang, copy in site.COPY.items():
+            for key, value in copy.items():
+                texts = value if isinstance(value, list) else [value]
+                for text in texts:
+                    for ch in text:
+                        category = unicodedata.category(ch)
+                        # 공백·문장부호·기호·숫자·서식문자는 검사하지 않는다.
+                        if ch.isspace() or category[0] in ("P", "S", "N") or category == "Cf":
+                            continue
+                        script = _script_of(ch)
+                        allowed = _ALLOWED_SCRIPTS.get(lang, _LATIN_OK)
+                        # 브랜드 이름의 라틴 글자는 어느 언어에나 나온다.
+                        if script in allowed or script == "LATIN":
+                            continue
+                        with self.subTest(lang=lang, key=key, ch=ch):
+                            self.fail(
+                                f"{lang}.{key}: 이 언어에 맞지 않는 문자 {ch!r} ({unicodedata.name(ch, '?')})"
+                            )
+
+    def test_no_broken_hangul_syllables_in_korean(self):
+        # 한국어에 끝까지 안 쓰이는(조합이 깨진) 음절이 남지 않았는지 — 표준 현대 한글 음절 11172자 밖.
+        allowed = set(site.COPY[lang]["name"] for lang in ("en", "ko"))
+        for key, value in site.COPY["ko"].items():
+            texts = value if isinstance(value, list) else [value]
+            for text in texts:
+                for ch in text:
+                    if 0xAC00 <= ord(ch) <= 0xD7A3:
+                        continue
+                    if "HANGUL" not in unicodedata.name(ch, ""):
+                        continue
+                    with self.subTest(key=key, ch=ch):
+                        self.fail(f"ko.{key}: 깨진 한글 자모/음절 {ch!r} ({unicodedata.name(ch, '?')})")
 
 
 class DiscoveryTests(unittest.TestCase):
@@ -448,6 +527,24 @@ class LayoutTests(unittest.TestCase):
         self.assertIn("flex: 1 0 auto;", rules["main"])
         self.assertIn("word-break: keep-all;", rules[":lang(ko) body"])
         self.assertIn("overflow-wrap: break-word;", rules["body"])
+
+    def test_journal_entry_has_spacing(self):
+        # build_site.py 가 쓰는 .entry·.deck 스타일이 없으면 제목과 문단이 간격 없이 붙는다.
+        css = (ROOT / "assets/bundlepop.css").read_text(encoding="utf-8")
+        rules = {sel.strip(): " ".join(body.split()) for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css)}
+        for selector in (".entry", ".entry h2", ".entry .deck", ".entry p + p"):
+            with self.subTest(selector=selector):
+                self.assertIn(selector, rules, f"{selector} 스타일이 없습니다")
+        self.assertIn("margin-block-end:", rules[".entry h2"])
+        self.assertIn("margin-block-start:", rules[".entry p + p"])
+
+    def test_gallery_and_features_have_layout(self):
+        css = (ROOT / "assets/bundlepop.css").read_text(encoding="utf-8")
+        rules = {sel.strip(): " ".join(body.split()) for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css)}
+        for selector in (".shots", ".shot img", ".feature-list", ".feature-list li"):
+            with self.subTest(selector=selector):
+                self.assertIn(selector, rules, f"{selector} 스타일이 없습니다")
+        self.assertIn("display: grid;", rules[".shots"])
 
 
 if __name__ == "__main__":

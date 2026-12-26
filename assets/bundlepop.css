@@ -140,6 +140,44 @@ a.action:hover { background: #355b3f; }
 .how h2, .page h2 { font-size: clamp(1.25rem, 3vw, 1.8rem); }
 .how ol { margin-block: .75rem 0; padding-inline-start: 1.4rem; }
 .how li + li { margin-block-start: .3rem; }
+.how .read-story { margin-block-start: 1rem; font-weight: 700; }
+
+.gallery { padding-block: clamp(1.2rem, 4vw, 2.4rem); }
+.gallery h2, .features h2 { font-size: clamp(1.3rem, 3.2vw, 1.9rem); }
+.gallery .intro, .features .intro { margin-block-start: .6rem; }
+.shots {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: clamp(.9rem, 3vw, 1.4rem);
+  margin-block-start: 1.4rem;
+}
+.shot { margin: 0; }
+.shot img {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--warm-line);
+  border-radius: 14px;
+  background: var(--warm-paper);
+}
+.shot figcaption { margin-block-start: .55rem; color: var(--warm-muted); font-size: .94rem; }
+
+.features { padding-block: clamp(1.2rem, 4vw, 2.4rem); }
+.feature-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 1rem;
+  margin: 1.4rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+.feature-list li {
+  padding: 1rem 1.1rem;
+  border: 1px solid var(--warm-line);
+  border-radius: 14px;
+  background: var(--warm-paper);
+}
+.feature-list h3 { margin: 0; font-size: 1.05rem; }
+.feature-list p { margin-block-start: .4rem; color: var(--warm-muted); }
 
 .page { padding-block: clamp(2.2rem, 7vw, 4.5rem); }
 .page .intro { margin-block-start: .7rem; }
@@ -147,6 +185,11 @@ a.action:hover { background: #355b3f; }
 .page-section h2 { margin-block-end: .55rem; }
 .page-section a, .page .back { display: inline-flex; min-height: 44px; align-items: center; font-weight: 700; }
 .page .back { margin-block-start: 1.2rem; }
+.entry { max-width: 46rem; margin-block-start: 1.6rem; }
+.entry h2 { margin-block-end: .5rem; }
+.entry .deck { margin-block-end: 1.2rem; color: var(--warm-muted); font-weight: 600; }
+.entry p + p { margin-block-start: .9rem; }
+.entry .back { margin-block-start: 1.6rem; }
 .steps { margin: 0; padding-inline-start: 1.4rem; }
 .steps li + li { margin-block-start: .5rem; }
 .empty {
